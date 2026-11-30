@@ -14,26 +14,24 @@ import {envVar} from "System" under sys;
 
 private fn getenvFile() -> File? {
 	match fs.openFile(".env") {
-		Ok(file) => return opt.Some(file),
+		Ok(&&file) => return opt.Some($file),
 		Err() => return opt.None::<File>(),
 	};
 };
 
-private fn getenvText() -> string {
+private fn getenvText() -> string? {
 	match getenvFile() {
-		Some(file) => {
+		Some(&&file) => {
+			mutable option::<string> out = opt.None::<string>();
 			match file.readToEnd() {
-				Ok(text) => {
-					file.close();
-					delete file;
-					return opt.Some(text);
+				Ok(&&text) => {
+					out = opt.Some($text);
 				},
-				Err(_) => {
-					file.close();
-					delete file;
-					return opt.None::<string>();
-				},
+				Err(_) => {},
 			};
+			file.close();
+			delete file;
+			return out;
 		},
 		None() => return opt.None::<string>(),
 	};
@@ -41,22 +39,32 @@ private fn getenvText() -> string {
 
 private fn sanitizeLine(const string line) -> string {
 	if line.len() == 0 {
-		return line;
+		return line.copy();
 	};
 	const int endIndex = line.len() - 1;
 	const char lastChar = line.at(endIndex);
 	if lastChar == '\r' {
 		return line.subString(0, endIndex);
 	};
-	return line;
+	return line.copy();
 };
 
-private fn parseEnvText() -> unordered_map::<adr, string> {
-	const let vars = new unordered_map::<adr, string>();
+export fn getEnvVar(string key, ?adr default) -> string? {
+	// The process environment wins, as before.
+	const adr external = sys.envVar(key.cstr());
+	if external != NULL {
+		return new string(external);
+	};
+
+	// Otherwise scan the .env file fresh on every call, comparing keys as
+	// strings. Nothing is cached between calls: the old cache keyed an
+	// unordered_map by the raw cstr() pointers of parse temporaries, so the
+	// keys dangled as soon as parsing finished and a later lookup (often on
+	// another thread) read freed memory.
 	match getenvText() {
-		Some(contents) => {
-			const vector::<string> lines = contents.split('\n');
-			for mutable int i = 0; i < lines.count(); i = i + 1 {
+		Some(text) => {
+			const vector::<string> lines = text.split('\n');
+			for mutable usize i = 0; i < lines.count(); i = i + 1 {
 				match lines.get(i) {
 					Some(rawLine) => {
 						const string line = sanitizeLine(rawLine);
@@ -74,16 +82,16 @@ private fn parseEnvText() -> unordered_map::<adr, string> {
 						if keyPart.isNone() {
 							continue;
 						};
-						const string key = keyPart.unwrap().trim(' ');
-						if key.len() == 0 {
-							continue;
+						const string foundKey = keyPart.unwrap().trim(' ');
+						if foundKey == key {
+							match parts.get(1) {
+								Some(rawValue) => {
+									const string value = rawValue.trim(' ').trim('"');
+									return new string(value.cstr());
+								},
+								None() => continue,
+							};
 						};
-						const option::<string> valuePart = parts.get(1);
-						if valuePart.isNone() {
-							continue;
-						};
-						const string value = valuePart.unwrap().trim(' ').trim('"');
-						vars.set(key.cstr(), value.copy());
 					},
 					None() => continue,
 				};
@@ -91,38 +99,7 @@ private fn parseEnvText() -> unordered_map::<adr, string> {
 		},
 		None() => {},
 	};
-	return vars;
-};
 
-mutable unordered_map::<adr, string> envVarMap = NULL;
-
-private fn getEnvMap() -> unordered_map::<adr, string> {
-    if envVarMap == NULL {
-        envVarMap = parseEnvText();
-    };
-
-    return envVarMap;
-};
-
-public fn __dotenv_getEnvVar(adr key) -> adr {
-    // first we try returning from sys...
-    let external = sys.envVar(key);
-    if external != NULL
-        return external;
-    
-    let envs = getEnvMap();
-    match envs.get(key) {
-        Some(val) => return val.cstr(),
-        None => return NULL,
-    };
-};
-
-export fn getEnvVar(string key, ?adr default) -> string? {
-    let final = __dotenv_getEnvVar(key.cstr());
-    if final == NULL {
-        if default.isSome() return default.unwrap();
-        return opt.None::<string>();
-    };
-    
-    return new string(final);
+	if default.isSome() return default.unwrap();
+	return opt.None::<string>();
 };
