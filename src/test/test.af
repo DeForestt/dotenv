@@ -2,7 +2,19 @@
 .needs <test>
 
 import {beforeAll, beforeEach, afterEach, afterAll, describe, it, itSkip, fix, getFixture, assertEqual, assertTrue, summary} from "ATest" under test;
+import {getEnvVar} from "../mod" under env;
+import uni_string from "uni_string";
 
 fn main() -> int {
+    const let process = env.getEnvVar("DOTENV_TEST_PRIORITY_493871");
+    if process.isNone() return 1;
+    if !(process.unwrap() == new uni_string("process")) return 2;
+    const let file = env.getEnvVar("DOTENV_TEST_FILE_VALUE_493871");
+    if file.isNone() return 3;
+    if !(file.unwrap() == new uni_string("hello world")) return 4;
+    if env.getEnvVar("DOTENV_TEST_MISSING_493871").isSome() return 5;
+    const let fallback = env.getEnvVar("DOTENV_TEST_MISSING_493871", "fallback");
+    if fallback.isNone() return 6;
+    if !(fallback.unwrap() == new uni_string("fallback")) return 7;
     return 0;
 };

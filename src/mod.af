@@ -11,6 +11,7 @@ import {Some, None, optionWrapper} from "Utils/option" under opt;
 import unordered_map from "Collections/unordered_map";
 import vector from "Collections/Vector";
 import {envVar} from "System" under sys;
+import uni_string from "uni_string";
 
 private fn getenvFile() -> File? {
 	match fs.openFile(".env") {
@@ -19,25 +20,24 @@ private fn getenvFile() -> File? {
 	};
 };
 
-private fn getenvText() -> string? {
+private fn getenvText() -> uni_string? {
 	match getenvFile() {
 		Some(&&file) => {
-			mutable option::<string> out = opt.None::<string>();
-			match file.readToEnd() {
-				Ok(&&text) => {
-					out = opt.Some($text);
+			let out = match file.readToEnd() {
+				Ok(text) => {
+					resolve opt.Some(new uni_string(text.cstr()));
 				},
-				Err(_) => {},
+				Err(_) => resolve opt.None::<uni_string>(),
 			};
 			file.close();
 			delete file;
 			return out;
 		},
-		None() => return opt.None::<string>(),
+		None() => return opt.None::<uni_string>(),
 	};
 };
 
-private fn sanitizeLine(const string line) -> string {
+private fn sanitizeLine(const uni_string line) -> uni_string {
 	if line.len() == 0 {
 		return line.copy();
 	};
@@ -49,57 +49,49 @@ private fn sanitizeLine(const string line) -> string {
 	return line.copy();
 };
 
-export fn getEnvVar(string key, ?adr default) -> string? {
-	// The process environment wins, as before.
+export fn getEnvVar(uni_string key, ?uni_string default) -> uni_string? {
 	const adr external = sys.envVar(key.cstr());
 	if external != NULL {
-		return new string(external);
+		return new uni_string(external);
 	};
 
-	// Otherwise scan the .env file fresh on every call, comparing keys as
-	// strings. Nothing is cached between calls: the old cache keyed an
-	// unordered_map by the raw cstr() pointers of parse temporaries, so the
-	// keys dangled as soon as parsing finished and a later lookup (often on
-	// another thread) read freed memory.
 	match getenvText() {
 		Some(text) => {
-			const vector::<string> lines = text.split('\n');
-			for mutable usize i = 0; i < lines.count(); i = i + 1 {
-				match lines.get(i) {
-					Some(rawLine) => {
-						const string line = sanitizeLine(rawLine);
-						if line.len() == 0 {
-							continue;
-						};
-						if line.at(0) == '#' {
-							continue;
-						};
-						const vector::<string> parts = line.split('=');
-						if parts.count() < 2 {
-							continue;
-						};
-						const option::<string> keyPart = parts.get(0);
-						if keyPart.isNone() {
-							continue;
-						};
-						const string foundKey = keyPart.unwrap().trim(' ');
-						if foundKey == key {
-							match parts.get(1) {
-								Some(rawValue) => {
-									const string value = rawValue.trim(' ').trim('"');
-									return new string(value.cstr());
-								},
-								None() => continue,
-							};
-						};
-					},
-					None() => continue,
-				};
+			const let lines = text.split('\n');
+			foreach line in lines {
+        const let line = sanitizeLine(line);
+        if line.len() == 0 {
+          continue;
+        };
+
+        if line.at(0) == '#' {
+          continue;
+        };
+
+        const let parts = line.split('=');
+        if parts.count() < 2 {
+          continue;
+        };
+        const let keyPart = parts.get(0);
+        if keyPart.isNone() {
+          continue;
+        };
+
+        const let foundKey = keyPart.unwrap().trim(' ');
+        if foundKey == key {
+          match parts.get(1) {
+            Some(rawValue) => {
+              const let value = rawValue.trim(' ').trim('"');
+              return $value;
+            },
+            None() => continue,
+          };
+        };
 			};
 		},
 		None() => {},
 	};
 
 	if default.isSome() return default.unwrap();
-	return opt.None::<string>();
+	return opt.None::<uni_string>();
 };
